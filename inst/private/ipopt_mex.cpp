@@ -72,6 +72,25 @@ template<class Fn> Fn mpi_symbol(void* ipopt, const void* mpi_base, const char* 
     return reinterpret_cast<Fn>(symbol);
 }
 
+#ifdef __APPLE__
+// Homebrew's sequential MUMPS 5.6.2 leaves its Fortran MPI calls to dyld's
+// flat lookup. A sibling libmpiseq in IPOPT's dependencies does not bind them.
+bool unbound_sequential_mumps(void* ipopt) {
+    Dl_info mumps, seq;
+    void* dmumps = dlsym(ipopt, "dmumps_c");
+    void* bcast = dlsym(ipopt, "mpi_bcast_");
+    if (!dmumps || !bcast || !dladdr(dmumps, &mumps) || !dladdr(bcast, &seq)) return false;
+    const std::string path(seq.dli_fname);
+    if (path.substr(path.find_last_of('/') + 1) != "libmpiseq.dylib") return false;
+
+    void* handle = dlopen(mumps.dli_fname, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+    if (!handle) return true;
+    bool unbound = dlsym(handle, "mpi_bcast_") != bcast;
+    dlclose(handle);
+    return unbound;
+}
+#endif
+
 // The function-local instance lives until process exit. Its destructor runs
 // before exit handlers installed by MPI_Init and while the MEX is still pinned.
 class MpiSession {
@@ -82,6 +101,9 @@ class MpiSession {
     Finalize owned_finalize_ = nullptr;
 
 public:
+#ifdef __APPLE__
+    bool unbound_mumps = false;
+#endif
     MpiSession() {
         // An ordinary library handle searches IPOPT and its transitive dependencies.
         // Octave itself can bring in an unrelated MPI through HDF5.
@@ -90,6 +112,9 @@ public:
             throw Error("ipopt:mpi", "Could not locate the loaded IPOPT library");
         void* ipopt = dlopen(library.dli_fname, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
         if (!ipopt) throw Error("ipopt:mpi", "Could not reopen the loaded IPOPT library");
+#ifdef __APPLE__
+        unbound_mumps = unbound_sequential_mumps(ipopt);
+#endif
 
         // Real MPI exports the profiling interface. MUMPS's sequential stubs
         // can export MPI_Init too. Require all four functions in the PMPI_Init image.
@@ -585,6 +610,17 @@ void run(int nlhs, mxArray** out, int nrhs, const mxArray** in) {
     auto status = field(native, "option_file_name") ? app->Initialize() : app->Initialize(std::string());
     if (status != Solve_Succeeded) throw Error("ipopt:initialize", "IPOPT initialization failed, status " +
                                               std::to_string(status));
+#ifdef __APPLE__
+    if (mpi.unbound_mumps) {
+        std::string solver, detector;
+        app->Options()->GetStringValue("linear_solver", solver, "");
+        app->Options()->GetStringValue("dependency_detector", detector, "");
+        if (solver == "mumps" || detector == "mumps")
+            throw Error("ipopt:mumpsLinkage", "This sequential MUMPS build leaves its MPI calls unbound. "
+                        "Rebuild the MEX with ipopt_build(prefix) against a correctly linked IPOPT/MUMPS "
+                        "installation (see the macOS instructions in README.md), then restart Octave.");
+    }
+#endif
     Number lower, upper;
     std::string approximation;
     app->Options()->GetNumericValue("nlp_lower_bound_inf", lower, "");

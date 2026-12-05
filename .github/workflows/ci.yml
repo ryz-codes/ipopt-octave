@@ -22,9 +22,32 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y octave octave-dev coinor-libipopt-dev pkg-config
-      - name: Install Octave and IPOPT on macOS
+      - name: Install Homebrew Octave and the solver build dependencies
         if: runner.os == 'macOS'
-        run: brew install octave ipopt pkg-config
+        run: brew install octave ipopt gcc openblas pkgconf
+      - name: Check the Homebrew bottle in a separate Octave process
+        if: runner.os == 'macOS'
+        run: |
+          export IPOPT_DIR="$(brew --prefix ipopt)"
+          work=$(mktemp -d)
+          cp -R inst "$work/"
+          cd "$work"
+          octave-cli --no-init-file --no-history --eval "
+            addpath ('inst');
+            f.objective = @(x) x^2; f.gradient = @(x) 2*x;
+            try
+              [x, info] = ipopt (1, f, struct ('ipopt', struct ('print_level', 0)));
+              assert (info.status == 0 && abs (x) < 1e-6);
+            catch err
+              if (! strcmp (err.identifier, 'ipopt:mumpsLinkage')), rethrow (err); endif
+              disp (err.message);
+            end_try_catch"
+      - name: Build IPOPT with sequential MUMPS on macOS
+        if: runner.os == 'macOS'
+        run: |
+          prefix="$RUNNER_TEMP/ipopt"
+          bash ci/build-macos-ipopt.sh "$prefix"
+          echo "IPOPT_DIR=$prefix" >> "$GITHUB_ENV"
       - uses: msys2/setup-msys2@v2
         if: runner.os == 'Windows'
         with:

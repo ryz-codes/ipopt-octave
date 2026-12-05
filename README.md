@@ -28,8 +28,23 @@ linear solver such as MUMPS.
 | Platform | Build dependencies |
 |---|---|
 | Debian / Ubuntu | `octave octave-dev coinor-libipopt-dev pkg-config` |
-| macOS with Homebrew | `brew install octave ipopt pkg-config` |
+| macOS with Homebrew | `brew install octave gcc openblas pkgconf`, then build the solver as shown below. |
 | Windows | Octave, IPOPT and its linear solver built for the same MinGW toolchain. The Windows CI workflow builds IPOPT and sequential MUMPS under MSYS2. |
+
+From a checkout on macOS, the following commands build IPOPT with sequential
+MUMPS in a private prefix and select it for Octave. Homebrew's IPOPT 3.14.20
+bottle leaves Fortran MPI calls in MUMPS unresolved. Homebrew Octave also
+loads OpenMPI through ARPACK, which gives those calls incompatible handles.
+
+```sh
+export IPOPT_DIR="$HOME/.local/ipopt-octave"
+bash ci/build-macos-ipopt.sh "$IPOPT_DIR"
+octave-cli
+```
+
+If a MEX was previously built against the bottle, run
+`ipopt_build (getenv ("IPOPT_DIR"))` in a fresh Octave session with the
+package on the path before calling `ipopt`.
 
 In Octave, install and load the package, or add the repository's `inst/` directory
 to your path with `addpath('/path/to/ipopt-octave/inst')`.
