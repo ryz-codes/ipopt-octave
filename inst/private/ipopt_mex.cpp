@@ -64,12 +64,11 @@ void pin_module(const void* address, const char* name) {
 }
 
 #ifndef _WIN32
-template<class Fn> Fn mpi_symbol(const char* name) {
-    void* symbol = dlsym(RTLD_DEFAULT, name);
-#ifdef __APPLE__
-    // dyld's default search can omit locally loaded MEX dependencies.
-    if (!symbol) symbol = dlsym(RTLD_SELF, name);
-#endif
+template<class Fn> Fn mpi_symbol(void* ipopt, const void* mpi_base, const char* name) {
+    void* symbol = dlsym(ipopt, name);
+    Dl_info info;
+    if (!mpi_base || !symbol || !dladdr(symbol, &info) || info.dli_fbase != mpi_base)
+        return nullptr;
     return reinterpret_cast<Fn>(symbol);
 }
 
@@ -84,11 +83,27 @@ class MpiSession {
 
 public:
     MpiSession() {
-        auto initialized = mpi_symbol<State>("MPI_Initialized");
-        auto init = mpi_symbol<Init>("MPI_Init");
-        if (!initialized || !init) return;
+        // An ordinary library handle searches IPOPT and its transitive dependencies.
+        // Octave itself can bring in an unrelated MPI through HDF5.
+        Dl_info library;
+        if (!dladdr(reinterpret_cast<const void*>(&IpoptApplicationFactory), &library) || !library.dli_fname)
+            throw Error("ipopt:mpi", "Could not locate the loaded IPOPT library");
+        void* ipopt = dlopen(library.dli_fname, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+        if (!ipopt) throw Error("ipopt:mpi", "Could not reopen the loaded IPOPT library");
 
-        finalized_ = mpi_symbol<State>("MPI_Finalized");
+        // Real MPI exports the profiling interface. MUMPS's sequential stubs
+        // can export MPI_Init too. Require all four functions in the PMPI_Init image.
+        void* profile_init = dlsym(ipopt, "PMPI_Init");
+        Dl_info provider;
+        const void* base = profile_init && dladdr(profile_init, &provider) ? provider.dli_fbase : nullptr;
+        auto init = mpi_symbol<Init>(ipopt, base, "MPI_Init");
+        auto initialized = mpi_symbol<State>(ipopt, base, "MPI_Initialized");
+        auto finalized = mpi_symbol<State>(ipopt, base, "MPI_Finalized");
+        auto finalize = mpi_symbol<Finalize>(ipopt, base, "MPI_Finalize");
+        dlclose(ipopt);  // pin_module retains the original reference.
+        if (!init || !initialized || !finalized || !finalize) return;
+
+        finalized_ = finalized;
         int active = 0;
         if (initialized(&active) != 0) throw Error("ipopt:mpi", "MPI_Initialized failed");
         if (active) return;  // The host owns MPI.
@@ -98,7 +113,7 @@ public:
         char* arguments[] = {program, nullptr};
         char** argv = arguments;
         if (init(&argc, &argv) != 0) throw Error("ipopt:mpi", "MPI_Init failed");
-        owned_finalize_ = mpi_symbol<Finalize>("MPI_Finalize");
+        owned_finalize_ = finalize;
     }
 
     void check_active() const {

@@ -1,3 +1,8 @@
+ipopt 0.1.3 (2026-12-05)
+
+Scope MPI initialization to IPOPT's dependencies so sequential MUMPS can
+run in Octave sessions that load OpenMPI through HDF5.
+
 ipopt 0.1.2 (2026-12-05)
 
 Initialize MPI on first solve for parallel MUMPS builds, including Homebrew on macOS.
