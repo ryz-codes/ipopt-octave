@@ -1,0 +1,54 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  octave:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Octave and IPOPT on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y octave octave-dev coinor-libipopt-dev pkg-config
+      - name: Install Octave and IPOPT on macOS
+        if: runner.os == 'macOS'
+        run: brew install octave ipopt pkg-config
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            make git patch diffutils tar gzip curl
+            mingw-w64-x86_64-octave mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-gcc-fortran mingw-w64-x86_64-openblas
+            mingw-w64-x86_64-pkgconf
+      - name: Build IPOPT and sequential MUMPS with Octave's MinGW toolchain
+        if: runner.os == 'Windows'
+        run: |
+          work=$(mktemp -d)
+          cd "$work"
+          git clone --depth 1 --branch stable/3.0 https://github.com/coin-or-tools/ThirdParty-Mumps.git
+          cd ThirdParty-Mumps
+          ./get.Mumps
+          ./configure --prefix=/mingw64 --with-lapack-lflags=-lopenblas
+          make -j2
+          make install
+          cd "$work"
+          git clone --depth 1 --branch releases/3.14.20 https://github.com/coin-or/Ipopt.git
+          cd Ipopt
+          ./configure --prefix=/mingw64 --with-lapack-lflags=-lopenblas --without-asl
+          make -j2
+          make install
+      - name: Compile on first call and run solver tests
+        run: octave-cli --no-init-file --no-history ci/smoke.m
+      - name: Reuse the compiled MEX in a new Octave process
+        run: octave-cli --no-init-file --no-history ci/smoke.m --reuse

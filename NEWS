@@ -1,0 +1,5 @@
+ipopt 0.1.0 (2026-12-04)
+
+First release of the GNU Octave interface to IPOPT. Supports nonlinear
+constraints, exact sparse derivatives, limited-memory Hessians, iteration
+callbacks and primal-dual warm starts. The MEX builds on first use.
