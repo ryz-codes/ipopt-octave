@@ -1,3 +1,7 @@
+ipopt 0.1.2 (2026-12-05)
+
+Initialize MPI on first solve for parallel MUMPS builds, including Homebrew on macOS.
+
 ipopt 0.1.1 (2026-12-05)
 
 Pin libipopt and the MEX on first use to keep solver and callback code

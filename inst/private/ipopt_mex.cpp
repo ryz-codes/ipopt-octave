@@ -63,6 +63,58 @@ void pin_module(const void* address, const char* name) {
     throw Error("ipopt:pinModule", std::string("Could not pin ") + name);
 }
 
+#ifndef _WIN32
+template<class Fn> Fn mpi_symbol(const char* name) {
+    void* symbol = dlsym(RTLD_DEFAULT, name);
+#ifdef __APPLE__
+    // dyld's default search can omit locally loaded MEX dependencies.
+    if (!symbol) symbol = dlsym(RTLD_SELF, name);
+#endif
+    return reinterpret_cast<Fn>(symbol);
+}
+
+// The function-local instance lives until process exit. Its destructor runs
+// before exit handlers installed by MPI_Init and while the MEX is still pinned.
+class MpiSession {
+    using State = int (*)(int*);
+    using Init = int (*)(int*, char***);
+    using Finalize = int (*)();
+    State finalized_ = nullptr;
+    Finalize owned_finalize_ = nullptr;
+
+public:
+    MpiSession() {
+        auto initialized = mpi_symbol<State>("MPI_Initialized");
+        auto init = mpi_symbol<Init>("MPI_Init");
+        if (!initialized || !init) return;
+
+        finalized_ = mpi_symbol<State>("MPI_Finalized");
+        int active = 0;
+        if (initialized(&active) != 0) throw Error("ipopt:mpi", "MPI_Initialized failed");
+        if (active) return;  // The host owns MPI.
+
+        int argc = 1;
+        char program[] = "octave";
+        char* arguments[] = {program, nullptr};
+        char** argv = arguments;
+        if (init(&argc, &argv) != 0) throw Error("ipopt:mpi", "MPI_Init failed");
+        owned_finalize_ = mpi_symbol<Finalize>("MPI_Finalize");
+    }
+
+    void check_active() const {
+        int done = 0;
+        if (finalized_ && (finalized_(&done) != 0 || done))
+            throw Error("ipopt:mpi", "MPI is unavailable or has already been finalized");
+    }
+
+    ~MpiSession() {
+        int done = 0;
+        if (owned_finalize_ && finalized_ && finalized_(&done) == 0 && !done)
+            owned_finalize_();
+    }
+};
+#endif
+
 void require(bool condition, const std::string& message) {
     if (!condition) throw Error("ipopt:invalidInput", message);
 }
@@ -498,6 +550,10 @@ void run(int nlhs, mxArray** out, int nrhs, const mxArray** in) {
     check_struct(in[1], "funcs");
     auto opts = nrhs == 3 ? in[2] : nullptr;
     if (opts) check_struct(opts, "options");
+#ifndef _WIN32
+    static const MpiSession mpi;
+    mpi.check_active();
+#endif
     SmartPtr<IpoptApplication> app = IpoptApplicationFactory();
     app->Jnlst()->DeleteAllJournals();
     app->Jnlst()->AddJournal(new OctaveJournal());
