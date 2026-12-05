@@ -1,6 +1,15 @@
 // Copyright (c) 2026, Richard Y. Zhang
 // SPDX-License-Identifier: EPL-2.0 OR GPL-3.0-or-later
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
 #include "mex.h"
 #include "IpoptConfig.h"
 #include "IpIpoptApplication.hpp"
@@ -30,6 +39,29 @@ struct Error : std::runtime_error {
     const char* id;
     Error(const char* id_, const std::string& message) : std::runtime_error(message), id(id_) {}
 };
+
+// Keep one loader reference for the lifetime of the process. IPOPT's
+// dependencies and our callback vtables can be needed during Octave teardown.
+void pin_module(const void* address, const char* name) {
+#ifdef _WIN32
+    HMODULE module;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           static_cast<LPCSTR>(address), &module)) return;
+#else
+    Dl_info info;
+    if (dladdr(address, &info) && info.dli_fname) {
+        int flags = RTLD_NOW;
+#ifdef RTLD_NODELETE
+        flags |= RTLD_NODELETE;
+#endif
+#ifdef RTLD_NOLOAD
+        if (dlopen(info.dli_fname, flags | RTLD_NOLOAD)) return;
+#endif
+        if (dlopen(info.dli_fname, flags)) return;
+    }
+#endif
+    throw Error("ipopt:pinModule", std::string("Could not pin ") + name);
+}
 
 void require(bool condition, const std::string& message) {
     if (!condition) throw Error("ipopt:invalidInput", message);
@@ -449,6 +481,14 @@ public:
 };
 
 void run(int nlhs, mxArray** out, int nrhs, const mxArray** in) {
+    static const bool pinned = [] {
+        pin_module(reinterpret_cast<const void*>(&IpoptApplicationFactory), "libipopt");
+        pin_module(reinterpret_cast<const void*>(&mexFunction), "the IPOPT MEX");
+        mexLock();
+        return true;
+    }();
+    (void)pinned;
+
     if (nrhs == 1 && mxIsChar(in[0]) && string_value(in[0]) == "version") {
         require(nlhs <= 1, "The version query returns one string");
         if (nlhs) out[0] = mxCreateString(IPOPT_VERSION);

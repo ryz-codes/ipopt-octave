@@ -19,6 +19,9 @@ function mexfile = ipopt_build (ipopt_prefix)
   if (! exist (bindir, "dir")), bindir = libdir; endif
   if (! ispc ())
     libs{end+1} = ["-Wl,-rpath," libdir];
+    if (! isempty (strfind (computer (), "linux")))
+      libs{end+1} = "-ldl";
+    endif
   endif
   here = fileparts (mfilename ("fullpath"));
   srcfile = fullfile (here, "private", "ipopt_mex.cpp");
@@ -44,7 +47,7 @@ function mexfile = ipopt_build (ipopt_prefix)
     tmpmex = fullfile (tmp, "__ipopt__.mex");
     ## Octave 8 mkoctfile does not quote an absolute output path with spaces.
     ## Keep the output basename relative to the temporary directory.
-    args = [{"--mex", "-O2", "-std=c++11"}, flags, {srcfile, "-o", "__ipopt__.mex"}, libs];
+    args = [{"--mex", "-O2"}, flags, {srcfile, "-o", "__ipopt__.mex"}, libs];
     cleaned = clean_build_flags ();
     exe = fullfile (__octave_config_info__ ("bindir"), ["mkoctfile" __octave_config_info__("EXEEXT")]);
     cmd = strjoin (cellfun (@shell_arg, [{exe}, args], "uniformoutput", false), " ");
@@ -96,11 +99,27 @@ function q = shell_arg (arg)
   endif
 endfunction
 
+## Native Octave and the Windows DLL loader need drive-qualified MSYS2 paths.
+function p = native_path (p)
+  if (! ispc () || ! strncmp (p, "/", 1) || strncmp (p, "//", 2)), return; endif
+  if (! isempty (file_in_path (getenv ("PATH"), "cygpath.exe")))
+    [status, converted] = system (["cygpath -am " shell_arg(p)]);
+    if (status != 0), error ("ipopt_build: cannot convert MSYS2 path %s", p); endif
+    p = strtrim (converted);
+  elseif (! isempty (regexp (p, '^/(ucrt64|mingw64)(/|$)', "once")))
+    ## Outside an MSYS2 shell, Octave may see only the native bin directory.
+    prefix = fileparts (__octave_config_info__ ("bindir"));
+    [root, envname] = fileparts (prefix);
+    if (! any (strcmpi (envname, {"ucrt64", "mingw64"}))), root = "C:/msys64"; endif
+    p = fullfile (root, p(2:end));
+  endif
+endfunction
+
 function [flags, libs, libdir] = discover (prefix)
   libs = {"-lipopt"};
   if (isstruct (prefix) && isscalar (prefix))
-    incdir = header_dir (make_absolute_filename (prefix.incdir));
-    libdir = make_absolute_filename (prefix.libdir);
+    incdir = header_dir (make_absolute_filename (native_path (prefix.incdir)));
+    libdir = make_absolute_filename (native_path (prefix.libdir));
     if (isfield (prefix, "libs"))
       libs = prefix.libs;
       if (ischar (libs)), libs = split_flags (libs); endif
@@ -115,8 +134,11 @@ function [flags, libs, libdir] = discover (prefix)
         libs = libs_pc;
         return;
       endif
-      roots = {"/usr/local", "/usr", "/opt/homebrew", "/opt/local", getenv("CONDA_PREFIX"), ...
-               "/mingw64", "/ucrt64", "C:/msys64/mingw64", "C:/msys64/ucrt64"};
+      if (ispc ())
+        roots = {"/ucrt64", "C:/msys64/ucrt64", "/mingw64", "C:/msys64/mingw64", getenv("CONDA_PREFIX")};
+      else
+        roots = {"/usr/local", "/usr", "/opt/homebrew", "/opt/local", getenv("CONDA_PREFIX")};
+      endif
       [incdir, libdir] = prefix_dirs (roots);
     endif
   endif
@@ -149,8 +171,13 @@ function [flags, libs, libdir] = pc_flags (package)
   if (status != 0), return; endif
   [status, d] = system (["pkg-config --variable=libdir " shell_arg(package)]);
   if (status != 0 || isempty (strtrim (d))), return; endif
-  libdir = strtrim (d);
+  libdir = native_path (strtrim (d));
   args = split_flags (pc);
+  if (ispc ())
+    for k = find (strncmp (args, "-I/", 3) | strncmp (args, "-L/", 3))
+      args{k} = [args{k}(1:2) native_path(args{k}(3:end))];
+    endfor
+  endif
   compile = strncmp (args, "-I", 2) | strncmp (args, "-D", 2);
   flags = args(compile);
   libs = [{["-L" libdir]}, args(! compile)];
@@ -161,7 +188,7 @@ function [incdir, libdir] = prefix_dirs (roots)
   libdir = "";
   for k = 1:numel (roots)
     if (isempty (roots{k})), continue; endif
-    root = make_absolute_filename (roots{k});
+    root = make_absolute_filename (native_path (roots{k}));
     incdir = header_dir (fullfile (root, "include"));
     if (isempty (incdir)), continue; endif
     candidates = [glob(fullfile (root, "lib", "*-linux-gnu*"))(:)', ...

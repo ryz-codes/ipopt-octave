@@ -4,6 +4,10 @@ on: [push, pull_request]
 jobs:
   octave:
     runs-on: ${{ matrix.os }}
+    env:
+      IPOPT_VERSION: '3.14.20'
+      THIRDPARTY_MUMPS_VERSION: '3.0.15'
+      MUMPS_VERSION: '5.9.2'
     strategy:
       fail-fast: false
       matrix:
@@ -24,31 +28,63 @@ jobs:
       - uses: msys2/setup-msys2@v2
         if: runner.os == 'Windows'
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            make git patch diffutils tar gzip curl
-            mingw-w64-x86_64-octave mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-gcc-fortran mingw-w64-x86_64-openblas
-            mingw-w64-x86_64-pkgconf
-      - name: Build IPOPT and sequential MUMPS with Octave's MinGW toolchain
+            make git patch diffutils tar gzip curl which
+            mingw-w64-ucrt-x86_64-octave mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gcc-fortran mingw-w64-ucrt-x86_64-openblas
+            mingw-w64-ucrt-x86_64-pkgconf
+      - name: Cache UCRT64 solver libraries and development files
+        id: solver-cache
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache/solver.tar.gz
+          key: ucrt64-ipopt-${{ env.IPOPT_VERSION }}-mumps-${{ env.MUMPS_VERSION }}-thirdparty-${{ env.THIRDPARTY_MUMPS_VERSION }}-v1
+      - name: Build IPOPT and sequential MUMPS with Octave's UCRT64 toolchain
+        if: runner.os == 'Windows' && steps.solver-cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          mkdir -p .ci-cache
+          archive="$PWD/.ci-cache/solver.tar.gz"
+          work=$(mktemp -d)
+          stage="$work/stage"
+          cd "$work"
+          git clone --depth 1 --branch "releases/$THIRDPARTY_MUMPS_VERSION" https://github.com/coin-or-tools/ThirdParty-Mumps.git
+          cd ThirdParty-Mumps
+          sed 's|http://|https://|g' get.Mumps | bash -e
+          grep -Fx "MUMPS $MUMPS_VERSION" MUMPS/VERSION
+          ./configure --build="$(gcc -dumpmachine)" --prefix=/ucrt64 --with-lapack-lflags=-lopenblas
+          make -j2
+          make install DESTDIR="$stage"
+          cp -a "$stage/ucrt64/." /ucrt64/
+          cd "$work"
+          git clone --depth 1 --branch "releases/$IPOPT_VERSION" https://github.com/coin-or/Ipopt.git
+          cd Ipopt
+          ./configure --build="$(gcc -dumpmachine)" --prefix=/ucrt64 --with-lapack-lflags=-lopenblas --without-asl
+          make -j2
+          make install DESTDIR="$stage"
+          tar -C "$stage/ucrt64" -czf "$archive" .
+      - name: Install staged UCRT64 solver files
         if: runner.os == 'Windows'
         run: |
-          work=$(mktemp -d)
-          cd "$work"
-          git clone --depth 1 --branch stable/3.0 https://github.com/coin-or-tools/ThirdParty-Mumps.git
-          cd ThirdParty-Mumps
-          ./get.Mumps
-          ./configure --prefix=/mingw64 --with-lapack-lflags=-lopenblas
-          make -j2
-          make install
-          cd "$work"
-          git clone --depth 1 --branch releases/3.14.20 https://github.com/coin-or/Ipopt.git
-          cd Ipopt
-          ./configure --prefix=/mingw64 --with-lapack-lflags=-lopenblas --without-asl
-          make -j2
-          make install
+          tar -C /ucrt64 -xzf .ci-cache/solver.tar.gz
+          test "$(pkg-config --modversion ipopt)" = "$IPOPT_VERSION"
       - name: Compile on first call and run solver tests
+        id: smoke
         run: octave-cli --no-init-file --no-history ci/smoke.m
+      - name: Backtrace after a Linux smoke failure
+        if: failure() && runner.os == 'Linux' && steps.smoke.outcome == 'failure'
+        run: |
+          sudo apt-get install -y gdb
+          gdb -batch -ex run -ex bt --args octave-cli --no-init-file --no-history ci/smoke.m
+      - name: Verify the recorded Windows DLL directory
+        if: runner.os == 'Windows'
+        run: |
+          set -e
+          recorded=$(tr -d '\r' < inst/build/*/ipopt_bin.txt)
+          [[ "$recorded" == [a-zA-Z]:* ]]
+          test "$(cygpath -u "$recorded")" -ef /ucrt64/bin
       - name: Reuse the compiled MEX in a new Octave process
         run: octave-cli --no-init-file --no-history ci/smoke.m --reuse

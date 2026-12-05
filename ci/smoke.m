@@ -7,6 +7,8 @@ if (any (strcmp (argv (), "--reuse")))
   transcript = evalc ('v = ipopt ("version");');
   assert (isempty (strfind (transcript, "compiling")));
   assert (exist ("__ipopt__", "file") == 3);
+  clear __ipopt__
+  assert (mislocked ("__ipopt__"));
   f.objective = @(x) (x-1)^2;
   f.gradient = @(x) 2*(x-1);
   o.ipopt.print_level = 0;

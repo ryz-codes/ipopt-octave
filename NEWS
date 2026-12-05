@@ -1,3 +1,11 @@
+ipopt 0.1.1 (2026-12-05)
+
+Pin libipopt and the MEX on first use to keep solver and callback code
+mapped during Octave shutdown. Replacing a loaded MEX requires a new session.
+Use Octave's compiler defaults to support mixed C/C++ builds on macOS.
+Windows CI now builds and caches IPOPT and MUMPS under MSYS2 UCRT64.
+Linux CI prints a debugger backtrace when the smoke test fails.
+
 ipopt 0.1.0 (2026-12-04)
 
 First release of the GNU Octave interface to IPOPT. Supports nonlinear
