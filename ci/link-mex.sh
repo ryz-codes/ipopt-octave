@@ -11,5 +11,8 @@ for arg do
 done
 if [[ $(uname -s) == Darwin ]]; then
   args+=(-Wl,-undefined,dynamic_lookup)
+  if [[ -n ${MACOSX_DEPLOYMENT_TARGET:-} ]]; then
+    args+=("-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET")
+  fi
 fi
 exec "${args[@]}"

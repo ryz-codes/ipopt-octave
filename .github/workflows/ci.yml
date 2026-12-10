@@ -45,6 +45,10 @@ jobs:
             # Use the distribution toolchain and its C++ runtime.
             export CC=/usr/bin/gcc CXX=/usr/bin/g++ CFLAGS=-O2 CXXFLAGS=-O2
             export LDFLAGS=' ' CPPFLAGS=' ' DL_LDFLAGS=-shared OCT_LINK_OPTS=' '
+          else
+            export MACOSX_DEPLOYMENT_TARGET=14.0
+            export CFLAGS="$(mkoctfile -p CFLAGS) -mmacosx-version-min=14.0"
+            export CXXFLAGS="$(mkoctfile -p CXXFLAGS) -mmacosx-version-min=14.0"
           fi
           export CXXLD="bash '$GITHUB_WORKSPACE/ci/link-mex.sh' $(mkoctfile -p CXX)"
           octave-cli -qf --no-history --eval "addpath ('inst'); ipopt_build ();"

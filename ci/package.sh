@@ -27,5 +27,10 @@ if [[ -f "$stage/dependencies" ]]; then
 fi
 if [[ $platform == macos-* ]]; then
   install -m 755 "$(dirname "${binaries[0]}")/ipopt-worker" "$stage/$name/inst/private/"
+  for binary in "$stage/$name/inst/__ipopt__.mex" "$stage/$name/inst/private/ipopt-worker"; do
+    xcrun vtool -show-build "$binary" > "$stage/deployment"
+    cat "$stage/deployment"
+    awk '$1 == "minos" && $2 ~ /^14\.0(\.0)?$/ {found=1} END {exit !found}' "$stage/deployment"
+  done
 fi
 tar -C "$stage" -czf "dist/$name-$platform.tar.gz" "$name"
