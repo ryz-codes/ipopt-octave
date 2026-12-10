@@ -41,6 +41,8 @@ ipopt ('version')
 ipopt_test ()       % expect 0 failures
 ```
 
+Restart Octave after upgrading a package already used in the current session.
+
 Set `IPOPT_LIBRARY` to the full path of the shared library to select a source
 build or a particular installation. It takes precedence over `IPOPT_DIR`,
 `IPOPT_HOME`, the active conda environment and system locations. Keep the
