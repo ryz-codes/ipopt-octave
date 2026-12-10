@@ -21,62 +21,43 @@ o.ipopt.print_level = 0;
 
 ## Install
 
-Use GNU Octave 6 or later with its development files, a C++11 compiler for
-`mkoctfile`, and a double-precision IPOPT development installation with a
-linear solver such as MUMPS.
+Download the binary package for your platform from the release assets.
+The package contains the Octave MEX. Install a double-precision IPOPT
+shared library with 32-bit indices and its solver dependencies.
 
-| Platform | Build dependencies |
-|---|---|
-| Debian / Ubuntu | `octave octave-dev coinor-libipopt-dev pkg-config` |
-| macOS with Homebrew | `brew install octave gcc openblas pkgconf`, then build the solver as shown below. |
-| Windows | Octave, IPOPT and its linear solver built for the same MinGW toolchain. The Windows CI workflow builds IPOPT and sequential MUMPS under MSYS2. |
+| Platform | IPOPT runtime | Package suffix |
+|---|---|---|
+| Linux x86_64 | Ubuntu/Debian `coinor-libipopt-dev`, or the runtime package providing `libipopt.so.3` or `libipopt.so.1` | `linux-x86_64.tar.gz` |
+| macOS Apple Silicon | `brew install octave ipopt` | `macos-arm64.tar.gz` |
+| Windows x86_64 | Extract the official `Ipopt-*-win64-msvs*-md.zip`. Set `IPOPT_DIR` to the extracted directory containing `bin`. Use 64-bit GNU Octave. | `windows-x86_64.tar.gz` |
+| conda-forge on Linux x86_64 | Install `octave` and `ipopt` in the same environment, activate it, and start Octave there. | `linux-x86_64.tar.gz` |
 
-From a checkout on macOS, the following commands build IPOPT with sequential
-MUMPS in a private prefix and select it for Octave. Homebrew's IPOPT 3.14.20
-bottle leaves Fortran MPI calls in MUMPS unresolved. Homebrew Octave also
-loads OpenMPI through ARPACK, which gives those calls incompatible handles.
-
-```sh
-export IPOPT_DIR="$HOME/.local/ipopt-octave"
-bash ci/build-macos-ipopt.sh "$IPOPT_DIR"
-octave-cli
-```
-
-If a MEX was previously built against the bottle, run
-`ipopt_build (getenv ("IPOPT_DIR"))` in a fresh Octave session with the
-package on the path before calling `ipopt`.
-
-In Octave, install and load the package, or add the repository's `inst/` directory
-to your path with `addpath('/path/to/ipopt-octave/inst')`.
+In Octave, substitute the downloaded archive's filename for the example below.
 
 ```octave
-pkg install https://github.com/ryz-codes/ipopt-octave/archive/refs/heads/main.tar.gz
+pkg install ipopt-0.2.0-linux-x86_64.tar.gz
 pkg load ipopt
 ipopt ('version')
 ipopt_test ()       % expect 0 failures
 ```
 
-The first call compiles the MEX. Subsequent Octave sessions reuse it. The
-binary lives in `inst/build/<octave-version>-<host>/` in a checkout, or in the
-corresponding `build/` directory of the installed package. A read-only
-installation uses `$XDG_CACHE_HOME/ipopt-octave/` (by default
-`~/.cache/ipopt-octave/`, or `%LOCALAPPDATA%\ipopt-octave\` on Windows).
-Updating the C++ source triggers a rebuild. Linux and macOS builds record an
-rpath. Windows builds record the DLL directory in `ipopt_bin.txt`.
+Set `IPOPT_LIBRARY` to the full path of the shared library to select a source
+build or a particular installation. It takes precedence over `IPOPT_DIR`,
+`IPOPT_HOME`, the active conda environment and system locations. Keep the
+Windows DLLs together in the extracted `bin` directory. Custom IPOPT builds
+using single precision or 64-bit IPOPT indices have a different C ABI.
 
-Automatic discovery checks `IPOPT_DIR`, `IPOPT_HOME`, `pkg-config ipopt`,
-then system, Homebrew, MacPorts, conda and MSYS2 prefixes. Both
-`include/coin/IpTNLP.hpp` and `include/coin-or/IpTNLP.hpp` are supported.
-To choose an installation or rebuild after upgrading the library in place:
+The release archive requires no compiler or IPOPT headers. For a source
+checkout or another architecture, add `inst/` to the Octave path and run
+`ipopt_build ()` once with Octave's development tools and a C++ compiler.
+The source build also loads IPOPT at runtime.
 
-```octave
-ipopt_build ('/opt/ipopt')
-% Alternatively, supply the header directory, library directory and linker flags.
-ipopt_build (struct ('incdir', '/opt/ipopt/include/coin-or', ...
-                     'libdir', '/opt/ipopt/lib', 'libs', '-lipopt'))
-```
-
-Restart Octave after replacing a binary already loaded in the current process.
+On macOS, the package starts a native solver worker for each solve. It loads
+Homebrew's IPOPT and sequential MUMPS together. Octave evaluates callbacks
+and exchanges vectors with the worker over a local socket. This keeps
+Octave's OpenMPI and MUMPS's sequential MPI in separate processes. Linux
+and Windows call IPOPT in process. Iteration summaries go through the Octave
+console and respect `options.ipopt.print_level`.
 
 ## Callbacks and results
 

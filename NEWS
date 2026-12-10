@@ -1,3 +1,9 @@
+ipopt 0.2.0 (2026-12-10)
+
+Binary packages load the IPOPT C interface at runtime. macOS uses an
+isolated solver worker with the stock Homebrew libraries. Windows supports
+the upstream MSVC DLL with a MinGW-built Octave MEX.
+
 ipopt 0.1.4 (2026-12-05)
 
 Detect unbound Fortran MPI calls in Homebrew's sequential MUMPS before

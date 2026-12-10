@@ -7,7 +7,7 @@
 ## @deftypefnx {} {@var{version} =} ipopt ("version")
 ## Minimize a smooth scalar objective subject to variable and constraint bounds.
 ## Start at the finite real vector @var{x0}. Callbacks receive column vectors.
-## The version query returns the IPOPT header version as a string.
+## The version query returns the loaded IPOPT version as a string.
 ##
 ## Supply function handles in the scalar structure @var{funcs}:
 ## @table @code
@@ -44,7 +44,7 @@
 ## funcs.gradient = @@(x) 2*(x-3);
 ## [x, info] = ipopt (0, funcs, struct ("ub", 2));
 ## @end example
-## The first call compiles the MEX against the installed IPOPT library.
+## The binary package loads the installed IPOPT shared library at runtime.
 ## @seealso{ipopt_build, ipopt_auxdata, ipopt_test}
 ## @end deftypefn
 
@@ -71,48 +71,23 @@ function varargout = ipopt (x0, funcs, options)
   else
     print_usage ();
   endif
-  persistent ready = false;
-  if (! ready)
-    load_mex (false);
-    ready = true;
-  endif
-  try
-    [varargout{1:max (nargout, 1)}] = __ipopt__ (args{:});
-  catch err
-    ## the MEX cannot load, e.g. because IPOPT moved or was upgraded: rebuild once
-    if (strncmp (err.identifier, "ipopt:", 6) || ! is_load_error (err))
-      rethrow (err);
+  persistent worker;
+  if (isempty (worker) || exist ("__ipopt__", "file") != 3)
+    if (exist ("__ipopt__", "file") != 3)
+      for dir = __ipopt_dirs__ ()
+        if (isfile (fullfile (dir{1}, "__ipopt__.mex")))
+          addpath (dir{1});
+          break;
+        endif
+      endfor
     endif
-    load_mex (true);
-    [varargout{1:max (nargout, 1)}] = __ipopt__ (args{:});
-  end_try_catch
-endfunction
-
-function load_mex (force)
-  src = fullfile (fileparts (mfilename ("fullpath")), "private", "ipopt_mex.cpp");
-  if (! force)
-    t_src = stat (src).mtime;
-    dirs = __ipopt_dirs__ ();
-    for k = 1:numel (dirs)
-      f = fullfile (dirs{k}, "__ipopt__.mex");
-      [st, e] = stat (f);
-      if (e == 0 && st.mtime >= t_src)
-        __ipopt_winpath__ (dirs{k});
-        addpath (dirs{k});
-        return;
-      endif
-    endfor
+    if (exist ("__ipopt__", "file") != 3)
+      error ("ipopt:binary", "Install the binary package for your platform, or run ipopt_build in a source checkout.");
+    endif
+    worker = fullfile (fileparts (which ("__ipopt__")), "ipopt-worker");
+    if (! isfile (worker))
+      worker = fullfile (fileparts (mfilename ("fullpath")), "private", "ipopt-worker");
+    endif
   endif
-  clear __ipopt__
-  mexfile = ipopt_build ();
-  addpath (fileparts (mexfile));
-  rehash ();
-endfunction
-
-function tf = is_load_error (err)
-  tf = any (regexp (err.message, ...
-                    '(failed to load|cannot open shared object|image not found|Library not loaded|module could not be found)', ...
-                    "once"));
-  tf = tf || (strcmp (err.identifier, "Octave:undefined-function")
-              && ! isempty (strfind (err.message, "__ipopt__")));
+  [varargout{1:max(nargout,1)}] = __ipopt__ (__ipopt_library__ (), worker, args{:});
 endfunction

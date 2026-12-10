@@ -1,12 +1,12 @@
 Name: ipopt
-Version: 0.1.4
-Date: 2026-12-05
+Version: 0.2.0
+Date: 2026-12-10
 Author: Richard Y. Zhang
 Maintainer: Richard Y. Zhang
 Title: IPOPT interface for GNU Octave
 Description: Solve smooth constrained nonlinear programs with COIN-OR IPOPT.
  The MATLAB-style callback interface supports sparse derivatives, warm starts
- and YALMIP. The C++ MEX interface is compiled on first use.
+ and YALMIP. Binary packages load the IPOPT C interface at runtime.
 Depends: octave (>= 6.0.0)
 Categories: Optimization
 License: EPL-2.0 OR GPL-3.0-or-later

@@ -2,3 +2,5 @@
 *.o
 *.oct
 inst/build/
+
+dist/

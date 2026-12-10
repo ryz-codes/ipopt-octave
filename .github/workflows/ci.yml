@@ -1,113 +1,112 @@
 name: CI
-on: [push, pull_request]
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+permissions:
+  contents: read
 
 jobs:
-  octave:
-    runs-on: ${{ matrix.os }}
-    env:
-      IPOPT_VERSION: '3.14.20'
-      THIRDPARTY_MUMPS_VERSION: '3.0.15'
-      MUMPS_VERSION: '5.9.2'
+  build:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - {os: ubuntu-24.04, platform: linux-x86_64}
+          - {os: macos-15, platform: macos-arm64}
+          - {os: windows-latest, platform: windows-x86_64}
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Octave and IPOPT on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y octave octave-dev coinor-libipopt-dev pkg-config
-      - name: Install Homebrew Octave and the solver build dependencies
-        if: runner.os == 'macOS'
-        run: brew install octave ipopt gcc openblas pkgconf
-      - name: Check the Homebrew bottle in a separate Octave process
-        if: runner.os == 'macOS'
-        run: |
-          export IPOPT_DIR="$(brew --prefix ipopt)"
-          work=$(mktemp -d)
-          cp -R inst "$work/"
-          cd "$work"
-          octave-cli --no-init-file --no-history --eval "
-            addpath ('inst');
-            f.objective = @(x) x^2; f.gradient = @(x) 2*x;
-            try
-              [x, info] = ipopt (1, f, struct ('ipopt', struct ('print_level', 0)));
-              assert (info.status == 0 && abs (x) < 1e-6);
-            catch err
-              if (! strcmp (err.identifier, 'ipopt:mumpsLinkage')), rethrow (err); endif
-              disp (err.message);
-            end_try_catch"
-      - name: Build IPOPT with sequential MUMPS on macOS
-        if: runner.os == 'macOS'
-        run: |
-          prefix="$RUNNER_TEMP/ipopt"
-          bash ci/build-macos-ipopt.sh "$prefix"
-          echo "IPOPT_DIR=$prefix" >> "$GITHUB_ENV"
-      - uses: msys2/setup-msys2@v2
-        if: runner.os == 'Windows'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y octave-dev
+      - if: runner.os == 'macOS'
+        run: brew install octave
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
-          install: >-
-            make git patch diffutils tar gzip curl which
-            mingw-w64-ucrt-x86_64-octave mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-gcc-fortran mingw-w64-ucrt-x86_64-openblas
-            mingw-w64-ucrt-x86_64-pkgconf
-      - name: Cache UCRT64 solver libraries and development files
-        id: solver-cache
-        if: runner.os == 'Windows'
-        uses: actions/cache@v4
+          install: mingw-w64-ucrt-x86_64-octave mingw-w64-ucrt-x86_64-gcc tar gzip
+      - name: Build without IPOPT development files
+        run: |
+          octave-cli -qf --no-history --eval "addpath ('inst'); ipopt_build ();"
+          bash ci/package.sh ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
         with:
-          path: .ci-cache/solver.tar.gz
-          key: ucrt64-ipopt-${{ env.IPOPT_VERSION }}-mumps-${{ env.MUMPS_VERSION }}-thirdparty-${{ env.THIRDPARTY_MUMPS_VERSION }}-v1
-      - name: Build IPOPT and sequential MUMPS with Octave's UCRT64 toolchain
-        if: runner.os == 'Windows' && steps.solver-cache.outputs.cache-hit != 'true'
-        run: |
-          set -eu
-          mkdir -p .ci-cache
-          archive="$PWD/.ci-cache/solver.tar.gz"
-          work=$(mktemp -d)
-          stage="$work/stage"
-          cd "$work"
-          git clone --depth 1 --branch "releases/$THIRDPARTY_MUMPS_VERSION" https://github.com/coin-or-tools/ThirdParty-Mumps.git
-          cd ThirdParty-Mumps
-          sed 's|http://|https://|g' get.Mumps | bash -e
-          grep -Fx "MUMPS $MUMPS_VERSION" MUMPS/VERSION
-          ./configure --build="$(gcc -dumpmachine)" --prefix=/ucrt64 --with-lapack-lflags=-lopenblas
-          make -j2
-          make install DESTDIR="$stage"
-          cp -a "$stage/ucrt64/." /ucrt64/
-          cd "$work"
-          git clone --depth 1 --branch "releases/$IPOPT_VERSION" https://github.com/coin-or/Ipopt.git
-          cd Ipopt
-          ./configure --build="$(gcc -dumpmachine)" --prefix=/ucrt64 --with-lapack-lflags=-lopenblas --without-asl
-          make -j2
-          make install DESTDIR="$stage"
-          tar -C "$stage/ucrt64" -czf "$archive" .
-      - name: Install staged UCRT64 solver files
+          name: ${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, platform: linux-x86_64, runtime: apt}
+          - {os: ubuntu-latest, platform: linux-x86_64, runtime: conda-forge}
+          - {os: macos-15, platform: macos-arm64, runtime: brew}
+          - {os: macos-latest, platform: macos-arm64, runtime: brew}
+          - {os: windows-latest, platform: windows-x86_64, runtime: msvc}
+    runs-on: ${{ matrix.os }}
+    name: Test ${{ matrix.runtime }} on ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist
+      - if: matrix.runtime == 'apt'
+        run: sudo apt-get update && sudo apt-get install -y octave coinor-libipopt-dev
+      - if: matrix.runtime == 'brew'
+        run: brew install octave ipopt
+      - if: matrix.runtime == 'conda-forge'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: solver
+          create-args: -c conda-forge octave ipopt
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-octave tar gzip
+      - name: Extract upstream MSVC runtime
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          tar -C /ucrt64 -xzf .ci-cache/solver.tar.gz
-          test "$(pkg-config --modversion ipopt)" = "$IPOPT_VERSION"
-      - name: Compile on first call and run solver tests
-        id: smoke
-        run: octave-cli --no-init-file --no-history ci/smoke.m
-      - name: Backtrace after a Linux smoke failure
-        if: failure() && runner.os == 'Linux' && steps.smoke.outcome == 'failure'
+          $archive = "Ipopt-3.14.20-win64-msvs2022-md"
+          Invoke-WebRequest "https://github.com/coin-or/Ipopt/releases/download/releases%2F3.14.20/$archive.zip" -OutFile "$env:RUNNER_TEMP/solver.zip"
+          Expand-Archive "$env:RUNNER_TEMP/solver.zip" "$env:RUNNER_TEMP/solver"
+          "IPOPT_DIR=$env:RUNNER_TEMP/solver/$archive" >> $env:GITHUB_ENV
+      - name: Install binary archive and run tests in fresh processes
+        shell: ${{ matrix.runtime == 'conda-forge' && 'micromamba-shell {0}' || (runner.os == 'Windows' && 'msys2 {0}' || 'bash') }}
         run: |
-          sudo apt-get install -y gdb
-          gdb -batch -ex run -ex bt --args octave-cli --no-init-file --no-history ci/smoke.m
-      - name: Verify the recorded Windows DLL directory
-        if: runner.os == 'Windows'
-        run: |
-          set -e
-          recorded=$(tr -d '\r' < inst/build/*/ipopt_bin.txt)
-          [[ "$recorded" == [a-zA-Z]:* ]]
-          test "$(cygpath -u "$recorded")" -ef /ucrt64/bin
-      - name: Reuse the compiled MEX in a new Octave process
-        run: octave-cli --no-init-file --no-history ci/smoke.m --reuse
+          archive=(dist/*.tar.gz)
+          octave-cli -qf --no-history --eval "pkg install -local '${archive[0]}'"
+          octave-cli -qf --no-history ci/installed.m
+  assets:
+    if: github.event_name == 'release'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Attach tested archives to the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/*.tar.gz --repo "$GITHUB_REPOSITORY"
