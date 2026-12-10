@@ -21,16 +21,16 @@ o.ipopt.print_level = 0;
 
 ## Install
 
-Download the binary package for your platform from the release assets.
+Download the binary package for your platform. [Release downloads](https://github.com/ryz-codes/ipopt-octave/releases)
 The package contains the Octave MEX. Install a double-precision IPOPT
 shared library with 32-bit indices and its solver dependencies.
 
 | Platform | IPOPT runtime | Package suffix |
 |---|---|---|
-| Linux x86_64 | Ubuntu/Debian `coinor-libipopt-dev`, or the runtime package providing `libipopt.so.3` or `libipopt.so.1` | `linux-x86_64.tar.gz` |
+| Linux x86_64 | `sudo apt install octave coinor-libipopt-dev`, or install Octave with the runtime package providing `libipopt.so.3` or `libipopt.so.1` | `linux-x86_64.tar.gz` |
 | macOS Apple Silicon | `brew install octave ipopt` | `macos-arm64.tar.gz` |
-| Windows x86_64 | Extract the official `Ipopt-*-win64-msvs*-md.zip`. Set `IPOPT_DIR` to the extracted directory containing `bin`. Use 64-bit GNU Octave. | `windows-x86_64.tar.gz` |
-| conda-forge on Linux x86_64 | Install `octave` and `ipopt` in the same environment, activate it, and start Octave there. | `linux-x86_64.tar.gz` |
+| Windows x86_64 | Extract the official `Ipopt-*-win64-msvs*-md.zip`. Set `IPOPT_DIR` to the extracted directory containing `bin`. CI uses 64-bit MSYS2 UCRT64 Octave. [IPOPT ZIP downloads](https://github.com/coin-or/Ipopt/releases) | `windows-x86_64.tar.gz` |
+| conda-forge on Linux x86_64 | `conda create -n solver -c conda-forge octave ipopt`, then `conda activate solver` and start Octave. | `linux-x86_64.tar.gz` |
 
 In Octave, substitute the downloaded archive's filename for the example below.
 
@@ -44,8 +44,10 @@ ipopt_test ()       % expect 0 failures
 Set `IPOPT_LIBRARY` to the full path of the shared library to select a source
 build or a particular installation. It takes precedence over `IPOPT_DIR`,
 `IPOPT_HOME`, the active conda environment and system locations. Keep the
-Windows DLLs together in the extracted `bin` directory. Custom IPOPT builds
-using single precision or 64-bit IPOPT indices have a different C ABI.
+Windows DLLs together in the extracted `bin` directory.
+IPOPT 3.14.18 and later report their exact version. Older libraries report
+the C interface generation. Custom IPOPT builds using single precision or
+64-bit IPOPT indices have a different C ABI.
 
 The release archive requires no compiler or IPOPT headers. For a source
 checkout or another architecture, add `inst/` to the Octave path and run

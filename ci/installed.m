@@ -9,6 +9,7 @@ if (ismac ())
   [rc, prefix] = system ("brew --prefix ipopt");
   assert (rc == 0);
   lib = fullfile (strtrim (prefix), "lib", "libipopt.dylib");
-  latency = __ipopt__ (lib, helper, "ipc_latency");
-  printf ("Worker callback round trip (1000 empty exchanges): %.1f us\n", latency);
+  funcs.objective = @(x) x*x; funcs.gradient = @(x) 2*x;
+  latency = __ipopt__ (lib, helper, "ipc_latency", funcs);
+  printf ("Worker callback round trip (1000 scalar Octave objective evaluations): %.1f us\n", latency);
 endif

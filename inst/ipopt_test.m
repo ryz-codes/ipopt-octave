@@ -184,6 +184,11 @@ function cont = until_two (iter, fval, d)
   assert (isscalar (fval) && isstruct (d));
   assert (all (isfield (d, {"alg_mod","inf_pr","inf_du","mu","d_norm", ...
                             "regularization_size","alpha_du","alpha_pr","ls_trials"})));
+  if (isfield (d, "x"))
+    assert (size (d.x), [4 1]);
+    assert (size (d.constraint_violation), [2 1]);
+    assert (all (d.constraint_violation >= 0));
+  endif
   cont = iter < 2;
 endfunction
 

@@ -10,6 +10,8 @@
 #include "ipopt_c.hpp"
 #endif
 #include <chrono>
+#include <map>
+#include <cctype>
 
 namespace {
 using namespace bridge;
@@ -207,55 +209,67 @@ class Problem : public Job, public Callbacks {
         return invoke("feval", inputs, key);
     }
 
-public:
+  public:
     Index n, m, iterations = 0;
     double counts[5] = {};
 
     Problem(const mxArray* x, const mxArray* funcs, const mxArray* opts) : funcs_(funcs) {
-        auto native = field(opts,"ipopt");
-        bool exact = callback(funcs,"hessian") != nullptr;
+        auto native = field(opts, "ipopt");
+        auto hessian = field(funcs, "hessian");
+        bool exact = hessian && !mxIsEmpty(hessian);
         if (native) {
-            check_struct(native,"options.ipopt");
-            for (int i=0;i<mxGetNumberOfFields(native);++i) {
+            check_struct(native, "options.ipopt");
+            for (int i = 0; i < mxGetNumberOfFields(native); ++i) {
                 Option opt;
-                opt.name=mxGetFieldNameByNumber(native,i);
-                auto a=mxGetFieldByNumber(native,0,i);
-                if (mxIsChar(a)) { opt.string=true; opt.text=string_value(a); }
-                else if (real_numeric(a) && mxGetNumberOfElements(a)==1 && std::isfinite(mxGetScalar(a)))
-                    opt.number=mxGetScalar(a);
-                else throw Error("ipopt:invalidOption","Invalid IPOPT option value: "+opt.name);
-                if (opt.name=="hessian_approximation") {
-                    if (!opt.string || (opt.text!="exact" && opt.text!="limited-memory"))
-                        throw Error("ipopt:invalidOption","Invalid hessian_approximation");
-                    exact=opt.text=="exact";
+                opt.name = mxGetFieldNameByNumber(native, i);
+                auto a = mxGetFieldByNumber(native, 0, i);
+                if (mxIsChar(a)) {
+                    opt.string = true;
+                    opt.text = string_value(a);
+                } else if (real_numeric(a) && mxGetNumberOfElements(a) == 1 &&
+                           std::isfinite(mxGetScalar(a)))
+                    opt.number = mxGetScalar(a);
+                else
+                    throw Error("ipopt:invalidOption", "Invalid IPOPT option value: " + opt.name);
+                if (opt.name == "hessian_approximation") {
+                    std::transform(opt.text.begin(), opt.text.end(), opt.text.begin(),
+                                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (!opt.string || (opt.text != "exact" && opt.text != "limited-memory"))
+                        throw Error("ipopt:invalidOption", "Invalid hessian_approximation");
+                    exact = opt.text == "exact";
                 }
-                if (opt.name=="print_level" && !opt.string && opt.number>=0 && opt.number<=12)
-                    print_level_=static_cast<int>(opt.number);
+                if (opt.name == "print_level" && !opt.string && opt.number >= 0 && opt.number <= 12)
+                    print_level_ = static_cast<int>(opt.number);
                 options.push_back(opt);
             }
         }
-        if (!exact && !field(native,"hessian_approximation")) {
-            Option opt; opt.name="hessian_approximation"; opt.string=true; opt.text="limited-memory";
+        if (!exact && !field(native, "hessian_approximation")) {
+            Option opt;
+            opt.name = "hessian_approximation";
+            opt.string = true;
+            opt.text = "limited-memory";
             options.push_back(opt);
         }
         n = checked_size(mxGetNumberOfElements(x));
         require(n && !mxIsSparse(x), "x0 must be a nonempty dense vector");
         solution = vector_value(x, n, "x0");
-        for (double v : solution) require(std::isfinite(v), "x0 must be finite");
+        for (double v : solution)
+            require(std::isfinite(v), "x0 must be finite");
         callback(funcs, "objective", true);
         callback(funcs, "gradient", true);
-        callback(funcs, "iterfunc");
-        auto lower = field(opts,"cl"), upper = field(opts,"cu");
-        bool constrained = callback(funcs,"constraints") != nullptr;
-        require((!constrained && !lower && !upper) || (lower && upper), "Supply both cl and cu for constraints");
+        has_iterfunc = callback(funcs, "iterfunc") != nullptr;
+        auto lower = field(opts, "cl"), upper = field(opts, "cu");
+        bool constrained = callback(funcs, "constraints") != nullptr;
+        require((!constrained && !lower && !upper) || (lower && upper),
+                "Supply both cl and cu for constraints");
         m = lower ? checked_size(mxGetNumberOfElements(lower)) : 0;
         require(!m || constrained, "Nonempty constraint bounds require a constraints callback");
-        lb = option_vector(opts,"lb",n,-INFINITY);
-        ub = option_vector(opts,"ub",n,INFINITY);
-        cl = option_vector(opts,"cl",m,-INFINITY);
-        cu = option_vector(opts,"cu",m,INFINITY);
-        bounds(lb,ub,std::numeric_limits<double>::lowest(),std::numeric_limits<double>::max());
-        bounds(cl,cu,std::numeric_limits<double>::lowest(),std::numeric_limits<double>::max());
+        lb = option_vector(opts, "lb", n, -INFINITY);
+        ub = option_vector(opts, "ub", n, INFINITY);
+        cl = option_vector(opts, "cl", m, -INFINITY);
+        cu = option_vector(opts, "cu", m, INFINITY);
+        bounds(lb, ub, std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max());
+        bounds(cl, cu, std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max());
         zl = option_vector(opts, "zl", n, 1);
         zu = option_vector(opts, "zu", n, 1);
         lambda = option_vector(opts, "lambda", m, 0);
@@ -270,133 +284,162 @@ public:
             callback(funcs, "hessianstructure", true);
             hess_.read(call("hessianstructure").get(), n, n, true);
         }
-        jr.resize(jac_.ir.size()); jc.resize(jr.size()); jac_.indices(jr.data(),jc.data());
-        hr.resize(hess_.ir.size()); hc.resize(hr.size()); hess_.indices(hr.data(),hc.data());
+        jr.resize(jac_.ir.size());
+        jc.resize(jr.size());
+        jac_.indices(jr.data(), jc.data());
+        hr.resize(hess_.ir.size());
+        hc.resize(hr.size());
+        hess_.indices(hr.data(), hc.data());
         // The C interface requires at least one Jacobian slot when m > 0.
-        if (m && jr.empty()) { jr.push_back(0); jc.push_back(0); }
+        if (m && jr.empty()) {
+            jr.push_back(0);
+            jc.push_back(0);
+        }
     }
 
-    bool eval(Eval op,const double* x,double sigma,const double* lam,double* out,const Iteration* it) override {
-        if (op==Eval::iteration) {
-            iterations=it->iter;
-            if (print_level_>=3) {
+    bool eval(Eval op, const double* x, double sigma, const double* lam, double* out,
+              const Iteration* it) override {
+        if (op == Eval::iteration) {
+            iterations = it->iter;
+            if (print_level_ >= 3) {
                 if (!iterations) mexPrintf(" iter       objective       inf_pr       inf_du\n");
-                mexPrintf("%5d  %14.7g  %11.3g  %11.3g\n",iterations,it->objective,it->primal,it->dual);
+                mexPrintf("%5d  %14.7g  %11.3g  %11.3g\n", iterations, it->objective, it->primal, it->dual);
             }
-            if (!field(funcs_,"iterfunc") || mxIsEmpty(field(funcs_,"iterfunc"))) return true;
-            const char* keys[]={"alg_mod","inf_pr","inf_du","mu","d_norm","regularization_size","alpha_du","alpha_pr","ls_trials"};
-            const double values[]={double(it->mode),it->primal,it->dual,it->mu,it->norm,it->reg,it->alpha_du,it->alpha_pr,double(it->trials)};
-            Array data(mxCreateStructMatrix(1,1,9,keys));
-            for (int i=0;i<9;++i) mxSetFieldByNumber(data.get(),0,i,mxCreateDoubleScalar(values[i]));
-            Array a=call("iterfunc",{scalar(iterations).get(),scalar(it->objective).get(),data.get()});
-            require((mxIsLogical(a.get()) || real_numeric(a.get())) && mxGetNumberOfElements(a.get())==1,
+            if (!has_iterfunc) return true;
+            const char* keys[] = {"alg_mod",  "inf_pr",   "inf_du",   "mu", "d_norm", "regularization_size",
+                                  "alpha_du", "alpha_pr", "ls_trials"};
+            const double values[] = {double(it->mode), it->primal,   it->dual,
+                                     it->mu,           it->norm,     it->reg,
+                                     it->alpha_du,     it->alpha_pr, double(it->trials)};
+            Array data(mxCreateStructMatrix(1, 1, 9, keys));
+            for (int i = 0; i < 9; ++i)
+                mxSetFieldByNumber(data.get(), 0, i, mxCreateDoubleScalar(values[i]));
+            if (!it->x.empty())
+                mxSetFieldByNumber(data.get(), 0, mxAddField(data.get(), "x"),
+                                   column(it->x.data(), n).release());
+            if (!it->constraint_violation.empty())
+                mxSetFieldByNumber(data.get(), 0, mxAddField(data.get(), "constraint_violation"),
+                                   column(it->constraint_violation.data(), m).release());
+            Array a = call("iterfunc", {scalar(iterations).get(), scalar(it->objective).get(), data.get()});
+            require((mxIsLogical(a.get()) || real_numeric(a.get())) && mxGetNumberOfElements(a.get()) == 1,
                     "iterfunc must return a scalar continuation flag");
-            return mxGetScalar(a.get())!=0;
+            return mxGetScalar(a.get()) != 0;
         }
         ++counts[static_cast<int>(op)];
-        auto point=column(x,n);
-        if (op==Eval::objective) {
-            auto a=call("objective",{point.get()});
-            require(real_numeric(a.get()) && mxGetNumberOfElements(a.get())==1,"objective must return a real scalar");
-            *out=mxGetScalar(a.get());
-        } else if (op==Eval::gradient || op==Eval::constraints) {
-            const char* key=op==Eval::gradient ? "gradient" : "constraints";
-            auto v=vector_value(call(key,{point.get()}).get(),op==Eval::gradient?n:m,key);
-            std::copy(v.begin(),v.end(),out);
-        } else if (op==Eval::jacobian) {
-            if (jac_.ir.empty()) *out=0;
-            jac_.values(call("jacobian",{point.get()}).get(),out);
+        auto point = column(x, n);
+        if (op == Eval::objective) {
+            auto a = call("objective", {point.get()});
+            require(real_numeric(a.get()) && mxGetNumberOfElements(a.get()) == 1,
+                    "objective must return a real scalar");
+            *out = mxGetScalar(a.get());
+        } else if (op == Eval::gradient || op == Eval::constraints) {
+            const char* key = op == Eval::gradient ? "gradient" : "constraints";
+            auto v = vector_value(call(key, {point.get()}).get(), op == Eval::gradient ? n : m, key);
+            std::copy(v.begin(), v.end(), out);
+        } else if (op == Eval::jacobian) {
+            if (jac_.ir.empty()) *out = 0;
+            jac_.values(call("jacobian", {point.get()}).get(), out);
         } else {
-            hess_.values(call("hessian",{point.get(),scalar(sigma).get(),column(lam,m).get()}).get(),out);
+            hess_.values(call("hessian", {point.get(), scalar(sigma).get(), column(lam, m).get()}).get(),
+                         out);
         }
         return true;
     }
 
     void finish() const {
-        if (print_level_) mexPrintf("EXIT: IPOPT status %d, objective %.12g\n",status,objective);
+        if (print_level_) mexPrintf("EXIT: IPOPT status %d, objective %.12g\n", status, objective);
     }
     Array info(double seconds) const {
-        const char* keys[] = {"status","zl","zu","lambda","iter","cpu","objective","constraints","eval"};
-        Array result(mxCreateStructMatrix(1,1,9,keys));
-        mxSetField(result.get(),0,"status",mxCreateDoubleScalar(status));
-        mxSetField(result.get(),0,"zl",column(zl.data(),n).release());
-        mxSetField(result.get(),0,"zu",column(zu.data(),n).release());
-        mxSetField(result.get(),0,"lambda",column(lambda.data(),m).release());
-        mxSetField(result.get(),0,"iter",mxCreateDoubleScalar(iterations));
-        mxSetField(result.get(),0,"cpu",mxCreateDoubleScalar(seconds));
-        mxSetField(result.get(),0,"objective",mxCreateDoubleScalar(objective));
-        mxSetField(result.get(),0,"constraints",column(constraints.data(),m).release());
-        const char* eval_keys[] = {"objective","gradient","constraints","jacobian","hessian"};
-        Array eval(mxCreateStructMatrix(1,1,5,eval_keys));
-        for (int i=0; i<5; ++i) mxSetFieldByNumber(eval.get(),0,i,mxCreateDoubleScalar(counts[i]));
-        mxSetField(result.get(),0,"eval",eval.release());
+        const char* keys[] = {"status", "zl",        "zu",          "lambda", "iter",
+                              "cpu",    "objective", "constraints", "eval"};
+        Array result(mxCreateStructMatrix(1, 1, 9, keys));
+        mxSetField(result.get(), 0, "status", mxCreateDoubleScalar(status));
+        mxSetField(result.get(), 0, "zl", column(zl.data(), n).release());
+        mxSetField(result.get(), 0, "zu", column(zu.data(), n).release());
+        mxSetField(result.get(), 0, "lambda", column(lambda.data(), m).release());
+        mxSetField(result.get(), 0, "iter", mxCreateDoubleScalar(iterations));
+        mxSetField(result.get(), 0, "cpu", mxCreateDoubleScalar(seconds));
+        mxSetField(result.get(), 0, "objective", mxCreateDoubleScalar(objective));
+        mxSetField(result.get(), 0, "constraints", column(constraints.data(), m).release());
+        const char* eval_keys[] = {"objective", "gradient", "constraints", "jacobian", "hessian"};
+        Array eval(mxCreateStructMatrix(1, 1, 5, eval_keys));
+        for (int i = 0; i < 5; ++i)
+            mxSetFieldByNumber(eval.get(), 0, i, mxCreateDoubleScalar(counts[i]));
+        mxSetField(result.get(), 0, "eval", eval.release());
         return result;
     }
 };
 
 void run(int nlhs, mxArray** out, int nrhs, const mxArray** in) {
-    static const bool locked = [] { mexLock(); return true; }();
+    static const bool locked = [] {
+        mexLock();
+        return true;
+    }();
     (void)locked;
-    require(nrhs>=2 && mxIsChar(in[0]),"Missing runtime library path");
-    std::string path=string_value(in[0]);
+    require(nrhs >= 2 && mxIsChar(in[0]), "Missing runtime library path");
+    std::string path = string_value(in[0]);
 #ifdef IPOPT_WORKER_CLIENT
-    require(mxIsChar(in[1]),"Missing worker path");
-    Worker worker(string_value(in[1]),path);
+    require(mxIsChar(in[1]), "Missing worker path");
+    Worker worker(string_value(in[1]), path);
     Packet request;
 #else
     // A successful load is pinned; a failed library selection can be retried.
-    static std::unique_ptr<Library> runtime;
-    static std::string selected;
-    if (!runtime || selected!=path) {
-        runtime.reset(new Library(path));
-        selected=path;
-    }
+    static std::map<std::string, std::unique_ptr<Library>> libraries;
+    auto& runtime = libraries[path];
+    if (!runtime) runtime.reset(new Library(path));
 #endif
-    if (nrhs==3 && mxIsChar(in[2])) {
-        auto command=string_value(in[2]);
-        if (command=="version") {
+    if (nrhs >= 3 && mxIsChar(in[2])) {
+        auto command = string_value(in[2]);
+        if (nrhs == 3 && command == "version") {
 #ifdef IPOPT_WORKER_CLIENT
             request.put(Message::version);
-            auto response=worker.transact(request);
-            std::string version; response.read(version);
+            auto response = worker.transact(request);
+            std::string version;
+            response.read(version);
 #else
-            std::string version=runtime->version();
+            std::string version = runtime->version();
 #endif
-            if (nlhs) out[0]=mxCreateString(version.c_str());
+            if (nlhs) out[0] = mxCreateString(version.c_str());
             return;
         }
 #ifdef IPOPT_WORKER_CLIENT
-        if (command=="ipc_latency") {
-            int samples=1000; double usec=0;
-            request.put(Message::ping); request.put(samples);
-            worker.transact(request,nullptr,nullptr,samples,&usec);
-            if (nlhs) out[0]=mxCreateDoubleScalar(usec);
+        if (nrhs == 4 && command == "ipc_latency") {
+            check_struct(in[3], "benchmark callbacks");
+            Problem model(scalar(1).get(), in[3], nullptr);
+            request.put(Message::ping);
+            auto response = worker.transact(request, &model, &model);
+            if (nlhs) out[0] = mxCreateDoubleScalar(response.get<double>());
             return;
         }
 #endif
     }
-    require((nrhs==4 || nrhs==5) && nlhs<=2,"Expected [x, info] = ipopt(x0, funcs, options)");
-    check_struct(in[3],"funcs");
-    auto opts=nrhs==5 ? in[4] : nullptr;
-    if (opts) check_struct(opts,"options");
-    Problem model(in[2],in[3],opts);
-    auto start=std::chrono::steady_clock::now();
+    require((nrhs == 4 || nrhs == 5) && nlhs <= 2, "Expected [x, info] = ipopt(x0, funcs, options)");
+    check_struct(in[3], "funcs");
+    auto opts = nrhs == 5 ? in[4] : nullptr;
+    if (opts) check_struct(opts, "options");
+    Problem model(in[2], in[3], opts);
+    auto start = std::chrono::steady_clock::now();
 #ifdef IPOPT_WORKER_CLIENT
-    request.put(Message::solve); problem(request,model,true);
-    auto response=worker.transact(request,&model,&model);
-    results(response,model,false);
+    request.put(Message::solve);
+    problem(request, model, true);
+    auto response = worker.transact(request, &model, &model);
+    results(response, model, false);
 #else
-    optimize(*runtime,model,model);
+    optimize(*runtime, model, model);
 #endif
     model.finish();
-    const std::chrono::duration<double> elapsed=std::chrono::steady_clock::now()-start;
-    if (nlhs) out[0]=column(model.solution.data(),model.n).release();
-    if (nlhs>1) out[1]=model.info(elapsed.count()).release();
+    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+    if (nlhs) out[0] = column(model.solution.data(), model.n).release();
+    if (nlhs > 1) out[1] = model.info(elapsed.count()).release();
 }
 } // namespace
 
 void mexFunction(int nlhs, mxArray** out, int nrhs, const mxArray** in) {
-    try { run(nlhs, out, nrhs, in); }
-    catch (const Error& e) { mexErrMsgIdAndTxt(e.id.c_str(), "%s", e.what()); }
-    catch (const std::exception& e) { mexErrMsgIdAndTxt("ipopt:error", "%s", e.what()); }
+    try {
+        run(nlhs, out, nrhs, in);
+    } catch (const Error& e) {
+        mexErrMsgIdAndTxt(e.id.c_str(), "%s", e.what());
+    } catch (const std::exception& e) {
+        mexErrMsgIdAndTxt("ipopt:error", "%s", e.what());
+    }
 }

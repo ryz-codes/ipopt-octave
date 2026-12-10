@@ -1,7 +1,11 @@
 ## Copyright (c) 2026, Richard Y. Zhang
 ## SPDX-License-Identifier: EPL-2.0 OR GPL-3.0-or-later
 
-addpath (fullfile (fileparts (mfilename ("fullpath")), "..", "inst"));
+if (any (strcmp (argv (), "--installed")))
+  pkg load ipopt
+else
+  addpath (fullfile (fileparts (mfilename ("fullpath")), "..", "inst"));
+endif
 if (any (strcmp (argv (), "--reuse")))
   ## A fresh process must load the existing binary without invoking the builder.
   transcript = evalc ('v = ipopt ("version");');

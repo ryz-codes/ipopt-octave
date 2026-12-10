@@ -25,7 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y octave-dev
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: mex-build
+          create-args: -c conda-forge octave=10.3
       - if: runner.os == 'macOS'
         run: brew install octave
       - if: runner.os == 'Windows'
@@ -35,6 +38,20 @@ jobs:
           update: true
           install: mingw-w64-ucrt-x86_64-octave mingw-w64-ucrt-x86_64-gcc tar gzip
       - name: Build without IPOPT development files
+        shell: bash
+        if: runner.os != 'Windows'
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export PATH="$MAMBA_ROOT_PREFIX/envs/mex-build/bin:$PATH"
+            # Use the distribution toolchain and its C++ runtime.
+            export CC=/usr/bin/gcc CXX=/usr/bin/g++ CFLAGS=-O2 CXXFLAGS=-O2
+            export LDFLAGS=' ' CPPFLAGS=' ' DL_LDFLAGS=-shared OCT_LINK_OPTS=' '
+          fi
+          export CXXLD="bash '$GITHUB_WORKSPACE/ci/link-mex.sh' $(mkoctfile -p CXX)"
+          octave-cli -qf --no-history --eval "addpath ('inst'); ipopt_build ();"
+          bash ci/package.sh ${{ matrix.platform }}
+      - name: Build the Windows MEX
+        if: runner.os == 'Windows'
         run: |
           octave-cli -qf --no-history --eval "addpath ('inst'); ipopt_build ();"
           bash ci/package.sh ${{ matrix.platform }}
@@ -51,6 +68,7 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-latest, platform: linux-x86_64, runtime: apt}
+          - {os: ubuntu-24.04, platform: linux-x86_64, runtime: apt}
           - {os: ubuntu-latest, platform: linux-x86_64, runtime: conda-forge}
           - {os: macos-15, platform: macos-arm64, runtime: brew}
           - {os: macos-latest, platform: macos-arm64, runtime: brew}
@@ -69,7 +87,14 @@ jobs:
       - if: matrix.runtime == 'apt'
         run: sudo apt-get update && sudo apt-get install -y octave coinor-libipopt-dev
       - if: matrix.runtime == 'brew'
-        run: brew install octave ipopt
+        run: |
+          brew install octave ipopt
+          brew list --versions octave ipopt
+          mumps="$(brew --prefix ipopt)/lib/libdmumps.dylib"
+          if [[ -f "$mumps" ]]; then
+            otool -L "$mumps"
+            nm -m -u "$mumps" | grep -i mpi_bcast || true
+          fi
       - if: matrix.runtime == 'conda-forge'
         uses: mamba-org/setup-micromamba@v2
         with:
@@ -93,6 +118,7 @@ jobs:
           archive=(dist/*.tar.gz)
           octave-cli -qf --no-history --eval "pkg install -local '${archive[0]}'"
           octave-cli -qf --no-history ci/installed.m
+          octave-cli -qf --no-history ci/smoke.m --installed --reuse
   assets:
     if: github.event_name == 'release'
     needs: test
@@ -108,4 +134,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" dist/*.tar.gz --repo "$GITHUB_REPOSITORY"
+        run: |
+          archives=(dist/ipopt-"${TAG#v}"-*.tar.gz)
+          test "${#archives[@]}" -eq 3
+          gh release upload "$TAG" "${archives[@]}" --repo "$GITHUB_REPOSITORY"

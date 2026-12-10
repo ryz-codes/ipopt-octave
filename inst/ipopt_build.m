@@ -16,7 +16,10 @@ function mexfile = ipopt_build (ipopt_prefix)
   if (! isempty (ipopt_prefix))
     if (isstruct (ipopt_prefix)), ipopt_prefix = ipopt_prefix.libdir; endif
     if (isfile (ipopt_prefix)), setenv ("IPOPT_LIBRARY", canonicalize_file_name (ipopt_prefix));
-    else, setenv ("IPOPT_DIR", make_absolute_filename (ipopt_prefix)); endif
+    else
+      unsetenv ("IPOPT_LIBRARY");
+      setenv ("IPOPT_DIR", make_absolute_filename (ipopt_prefix));
+    endif
   endif
   libs = {};
   if (isunix () && ! ismac ()), libs = {"-ldl"}; endif

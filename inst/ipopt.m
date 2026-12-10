@@ -24,6 +24,8 @@
 ## @item iterfunc(iter, fval, data)
 ## Optional callback. Return false to stop. The structure contains alg_mod,
 ## inf_pr, inf_du, mu, d_norm, regularization_size, alpha_du, alpha_pr and ls_trials.
+## IPOPT 3.14 and later also supply the current unscaled x and, for constrained
+## problems, constraint_violation when these vectors are available.
 ## @end table
 ##
 ## In @var{options}, @code{lb} and @code{ub} bound the variables (default

@@ -14,6 +14,17 @@ cp inst/private/*.m inst/private/*.hpp inst/private/*.cpp "$stage/$name/inst/pri
 binaries=(inst/build/*/__ipopt__.mex)
 [[ ${#binaries[@]} == 1 && -f "${binaries[0]}" ]]
 cp "${binaries[0]}" "$stage/$name/inst/"
+case $platform in
+  linux-x86_64) readelf -d "${binaries[0]}" > "$stage/dependencies" ;;
+  macos-*) otool -L "${binaries[0]}" > "$stage/dependencies" ;;
+esac
+if [[ -f "$stage/dependencies" ]]; then
+  cat "$stage/dependencies"
+  if grep -E '(NEEDED|compatibility version).*lib(ipopt|octmex)|lib(ipopt|octmex).*compatibility version' "$stage/dependencies"; then
+    echo "Release MEX links a build-time IPOPT or Octave library." >&2
+    exit 1
+  fi
+fi
 if [[ $platform == macos-* ]]; then
   install -m 755 "$(dirname "${binaries[0]}")/ipopt-worker" "$stage/$name/inst/private/"
 fi
