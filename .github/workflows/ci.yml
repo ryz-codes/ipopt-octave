@@ -59,7 +59,7 @@ jobs:
     name: Test ${{ matrix.runtime }} on ${{ matrix.os }}
     defaults:
       run:
-        shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
+        shell: ${{ matrix.runtime == 'conda-forge' && 'micromamba-shell {0}' || (matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -89,7 +89,6 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP/solver.zip" "$env:RUNNER_TEMP/solver"
           "IPOPT_DIR=$env:RUNNER_TEMP/solver/$archive" >> $env:GITHUB_ENV
       - name: Install binary archive and run tests in fresh processes
-        shell: ${{ matrix.runtime == 'conda-forge' && 'micromamba-shell {0}' || (runner.os == 'Windows' && 'msys2 {0}' || 'bash') }}
         run: |
           archive=(dist/*.tar.gz)
           octave-cli -qf --no-history --eval "pkg install -local '${archive[0]}'"
